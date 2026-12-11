@@ -20,7 +20,8 @@ Usage:
 Options:
   --port <n>        port for the page (default 4870; next free one is used)
   --no-open         do not open the browser
-  --model <name>    Claude model for this run (default from config: opus)
+  --model <name>    Claude model for this run (default from config: sonnet; opus for
+                    sections that deserve the extra quota)
   --lang <code>     spec language (default en); on an existing spec it switches
                     the language and renames the sections, written nodes stay
   --cache-dir <p>   where the spec lives, relative to dir (default .lazyspec)

@@ -216,6 +216,9 @@ test('expansion prompt treats docs as a map and code as proof', () => {
   assert.match(prompt, /code files that confirm the behavior/);
   assert.match(prompt, /never alone/);
   assert.match(prompt, /No length limit/);
+  assert.match(prompt, /not a retelling/);
+  assert.match(prompt, /No recap or summary sections/);
+  assert.match(prompt, /summary: one line for the outline, at most ~15 words/);
   assert.doesNotMatch(prompt, /At most ~\d+ words/);
 });
 
@@ -225,11 +228,11 @@ test('a v1 config moves off its written-in defaults, explicit choices stay', () 
   const cfg = path.join(dir, '.lazyspec', 'config.json');
   fs.writeFileSync(cfg, JSON.stringify({ version: 1, language: 'ru', model: 'sonnet', maxTurns: 15, maxConcurrent: 2 }));
   const store = new Store(dir).open();
-  assert.equal(store.config.model, 'opus');
+  assert.equal(store.config.model, 'sonnet');
   assert.equal(store.config.maxTurns, 40);
   assert.equal(store.config.language, 'ru');
   assert.equal(JSON.parse(fs.readFileSync(cfg, 'utf8')).version, 2);
-  assert.match(store.notices.join('\n'), /model sonnet → opus, maxTurns 15 → 40/);
+  assert.match(store.notices.join('\n'), /maxTurns 15 → 40/);
   assert.deepEqual(new Store(dir).open().notices, [], 'migrates once');
 
   fs.writeFileSync(cfg, JSON.stringify({ version: 1, model: 'haiku', maxTurns: 25 }));

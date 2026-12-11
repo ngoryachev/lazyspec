@@ -75,10 +75,11 @@ fall back to English).
   .gitignore
 ```
 
-Defaults favour a correct spec over saving quota: model `opus`, up to 40
-tool turns per node (retried once with 80 if needed), no length caps. A node
-takes about a minute. `--model sonnet` or `--max-turns` trade some of that
-back. Documentation only helps the model find code: every statement must be
+Defaults favour a correct spec over saving quota: up to 40 tool turns per
+node (retried once with 80 if needed) and no length caps on the text; its
+length comes from facts, while what a sub-item covers is not retold. Model
+`sonnet` by default (about 20 s per node); `--model opus` for sections that
+deserve it (about a minute, several times the quota). Documentation only helps the model find code: every statement must be
 confirmed by the code, and the code files are what a node lists as sources.
 
 A node remembers which files it was written from. When those files change, the

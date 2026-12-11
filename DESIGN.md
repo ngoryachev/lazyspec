@@ -14,7 +14,9 @@ gets written.
 | Perspective | Behavioral: what the system does for users and clients | Readable by PM and QA; code appears only as sources |
 | Top level | Fixed 8 sections; the LLM may mark one "not applicable" and names sub-items in the domain's words | Completeness is visible in the outline before anything is written; numbering is stable; specs of different projects look alike |
 | Model access | `claude -p` on the user's Claude login | No separate API key; laziness keeps quota use low |
-| Quality over quota | Default model `opus`, 40 tool turns per node (doubled once if a node needs more), no length caps on text, children or links | A spec that is short or partly guessed is worse than none; laziness, not stinginess, is what saves quota |
+| Quality over quota | 40 tool turns per node (doubled once if a node needs more), no length caps on text, children or links; only an outline summary is capped (~15 words) | A spec that is short or partly guessed is worse than none; laziness, not stinginess, is what saves quota |
+| Model | `sonnet` by default, `opus` on request | On a test node under the code-only rules both were equally accurate; Opus structured better, Sonnet cost a sixth and took 21 s instead of 51 s. Rules against retelling children close most of the gap |
+| Length | No word cap on a description; no retelling of children, no recaps, other sections linked | A cap made the model drop facts; without one, text grew by repetition. Decomposition, not a cap, keeps a node readable |
 | Truth | Code is the only proof; documentation is a map | Docs drift; a node built on code turns stale when that code changes |
 | Storage | `.lazyspec/` committed to the project repo; `--cache-dir` allows a local-only cache later | The team shares one spec; one file per node keeps merge conflicts rare |
 | Language | English by default, `language` in config | Specs live in repos whose rules may require English |
@@ -57,9 +59,9 @@ Backlinks are computed on the page.
 ## Where quota goes
 
 Laziness decides *what* gets written; each written node is done properly. On
-one project a node took about a minute and $0.50 at API prices (on a
-subscription, that is quota, not money), against $0.06 under the earlier,
-cheaper rules, and came out several times more complete.
+one project a node took about 20 s and $0.08 at API prices with Sonnet ($0.50
+and a minute with Opus; on a subscription, that is quota, not money) and came
+out several times more complete than under the earlier, capped rules.
 
 - The outline costs nothing: the 8 sections are fixed.
 - Top-level sections get a deterministic scan (tree, manifests, README head);

@@ -13,18 +13,19 @@ import { SECTIONS, SECTION_IDS, sectionText } from './sections.js';
 import { sha1, slugify } from './util.js';
 import { PROMPT_VERSION } from './prompts.js';
 
-// The spec is worth more than the quota it costs: the strongest model, and
-// room to read all the code a node needs.
+// Room to read all the code a node needs. Sonnet under the code-only rules
+// was as accurate as Opus on a test node at a sixth of the cost; `--model
+// opus` is there for sections that deserve it.
 export const DEFAULT_CONFIG = {
   version: 2,
   language: 'en',
-  model: 'opus',
+  model: 'sonnet',
   maxTurns: 40,
   maxConcurrent: 2,
 };
 
 // Version 1 wrote its defaults into every config; those were never a choice.
-const V1_DEFAULTS = { model: 'sonnet', maxTurns: 15 };
+const V1_DEFAULTS = { maxTurns: 15 };
 
 const CACHE_GITIGNORE = 'spec.html\ntmp/\n';
 
