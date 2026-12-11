@@ -44,18 +44,46 @@ renamed at once, new nodes are written in the new language, and already written
 nodes stay as they are until you rewrite them (`expand <id> --force` or
 **Rewrite** on the page).
 
+## Working with a written item
+
+The spec only ever comes from the code. Two buttons under a written item help
+you act on it without changing it:
+
+- **Request change** opens a field for what should be different. **Copy change**
+  puts a ready prompt on the clipboard: your request, the item's text, path,
+  neighbours and source files, and a note that the code is the source of truth.
+  Paste it into a coding session such as Claude Code. lazyspec's part ends
+  there; once the code changes, the item turns **stale** and **Rewrite**
+  updates it. With the field empty, the prompt just opens a discussion of that
+  part of the system.
+- **Ask** (live page only) answers a question about the item in a small chat.
+  Each question is one read-only `claude -p` call that checks the code when the
+  text does not settle it. Answers never change the spec and are kept only
+  until the tab is closed.
+
+The page interface follows the spec language (`en` and `ru` for now; others
+fall back to English).
+
 ## What is stored
 
 ```
 .lazyspec/
-  config.json        language, model, limits — commit it
+  config.json        language, model, limits — commit it (configs from the first
+                     version move to the new defaults once, choices kept)
   nodes/<id>.json    one file per node — commit them, so the team shares one spec
   spec.html          generated, git-ignored
   .gitignore
 ```
 
+Defaults favour a correct spec over saving quota: model `opus`, up to 40
+tool turns per node (retried once with 80 if needed), no length caps. A node
+takes about a minute. `--model sonnet` or `--max-turns` trade some of that
+back. Documentation only helps the model find code: every statement must be
+confirmed by the code, and the code files are what a node lists as sources.
+
 A node remembers which files it was written from. When those files change, the
-node is marked **stale**, and the page offers to rewrite it. Nothing is rewritten
+node is marked **stale**, and the page offers to rewrite it. Nodes written by an
+older lazyspec under looser rules are marked stale too. Nothing is rewritten
 automatically.
 
 ## How a node is written

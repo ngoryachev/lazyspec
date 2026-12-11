@@ -61,6 +61,19 @@ export function runClaude({ cwd, prompt, systemPrompt, schema, model, maxTurns, 
   });
 }
 
+// A node that needs more reading than the turn limit allows should still get
+// written: retry once with twice the turns instead of failing.
+export async function runWithTurnRetry(runner, args, log = () => {}) {
+  try {
+    return await runner(args);
+  } catch (e) {
+    if (!/error_max_turns/.test(String(e.message))) throw e;
+    const maxTurns = args.maxTurns * 2;
+    log(`turn limit ${args.maxTurns} reached, retrying with ${maxTurns}`);
+    return runner({ ...args, maxTurns });
+  }
+}
+
 export function parseClaudeOutput(stdout, { code = 0, stderr = '' } = {}) {
   let envelope;
   try {

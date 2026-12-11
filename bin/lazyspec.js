@@ -7,6 +7,7 @@ import { scanProject } from '../src/scan.js';
 import { Expander } from '../src/expand.js';
 import { renderHtml } from '../src/render.js';
 import { createServer } from '../src/server.js';
+import { askAboutNode } from '../src/ask.js';
 
 const USAGE = `lazyspec — a behavioral spec of a project, written lazily, one node per click.
 
@@ -19,11 +20,12 @@ Usage:
 Options:
   --port <n>        port for the page (default 4870; next free one is used)
   --no-open         do not open the browser
-  --model <name>    Claude model for this run (default from config: sonnet)
+  --model <name>    Claude model for this run (default from config: opus)
   --lang <code>     spec language (default en); on an existing spec it switches
                     the language and renames the sections, written nodes stay
   --cache-dir <p>   where the spec lives, relative to dir (default .lazyspec)
-  --max-turns <n>   tool-use turns per node (default from config: 15)
+  --max-turns <n>   tool-use turns per node (default from config: 40; doubled
+                    once automatically if a node needs more)
   --force           with expand: rewrite even if already written
 `;
 
@@ -103,7 +105,13 @@ async function main() {
   }
 
   writeHtml();
-  const server = createServer({ store, expander, projectName, onChange: writeHtml });
+  const ask = async ({ id, question, history }) => {
+    log(`asking about ${id}…`);
+    const result = await askAboutNode({ store, id, question, history });
+    log(`answered about ${id}${result.costUsd != null ? ` (~$${result.costUsd.toFixed(3)})` : ''}`);
+    return result;
+  };
+  const server = createServer({ store, expander, projectName, ask, onChange: writeHtml });
   const port = await listen(server, opts.port ?? 4870);
   const url = `http://127.0.0.1:${port}/`;
   log(`${projectName}: ${scan.fileCount} files scanned, spec in ${path.relative(process.cwd(), store.dir) || store.dir}`);

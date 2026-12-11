@@ -7,6 +7,58 @@
   const crumbs = document.getElementById('crumbs');
   const toastEl = document.getElementById('toast');
 
+  const STRINGS = {
+    en: {
+      writing: 'writing…', stale: 'stale', staleTitle: 'Source files changed since this was written',
+      staleRulesTitle: 'Written under older rules, when documentation could count as proof; rewrite it from the code', na: 'n/a',
+      hideText: 'hide text', showText: 'show text',
+      hideTextTitle: 'Fold this text away, keep the sub-items', showTextTitle: 'Show the text again',
+      stubTitle: 'Not written yet: click to write', collapse: 'Collapse', expand: 'Expand',
+      rewrite: 'Rewrite', rewriteStale: 'Rewrite from current code', rewriteTitle: 'Write this item again from the code',
+      change: 'Request change', changeTitle: 'Describe a change and copy it, with this item\'s context, into a coding session',
+      changePlaceholder: 'What to change (optional). It is copied together with this item\'s context, ready to paste into a coding session such as Claude Code.',
+      copyChange: 'Copy change', copied: 'Copied: paste it into your coding session', copyFailed: 'Could not copy to the clipboard',
+      ask: 'Ask', askTitle: 'Ask a question about this item; the answer is checked against the code',
+      askPlaceholder: 'A question about this item. Ctrl+Enter sends it.', send: 'Ask', thinking: 'thinking…',
+      askNote: 'Answers come from the code and never change the spec. Kept until this tab is closed.',
+      clearChat: 'Clear', interrupted: 'No answer: the page was reloaded while waiting.',
+      seeAlso: 'See also', referencedBy: 'Referenced by', sources: (n) => `Sources (${n})`,
+      collapseAll: 'Collapse all', collapseAllTitle: 'Close every open item',
+      outline: 'Outline', outlineOn: 'Outline mode is on: text is folded, only structure shows. Click to show text again.',
+      outlineOff: 'Fold all text away and show only the structure',
+      written: (a, b) => `${a} of ${b} written`, staleCount: (n) => `${n} stale`, cost: (c) => `≈ $${c} of model time`,
+      live: 'live', static: 'static copy — run lazyspec to write more',
+      staticToast: 'This is a static copy. Run lazyspec in the project to write this part.',
+    },
+    ru: {
+      writing: 'пишется…', stale: 'устарело', staleTitle: 'Исходные файлы изменились после того, как это было написано',
+      staleRulesTitle: 'Написано по старым правилам, когда документация могла считаться доказательством; перепиши по коду', na: 'неприменимо',
+      hideText: 'скрыть текст', showText: 'показать текст',
+      hideTextTitle: 'Свернуть текст, подпункты остаются', showTextTitle: 'Снова показать текст',
+      stubTitle: 'Ещё не написано: нажми, чтобы написать', collapse: 'Свернуть', expand: 'Развернуть',
+      rewrite: 'Переписать', rewriteStale: 'Переписать по текущему коду', rewriteTitle: 'Написать этот пункт заново по коду',
+      change: 'Правка', changeTitle: 'Описать правку и скопировать её вместе с контекстом пункта в сессию работы над кодом',
+      changePlaceholder: 'Что поменять (необязательно). Текст скопируется вместе с контекстом пункта, его можно вставить в сессию работы над кодом, например в Claude Code.',
+      copyChange: 'Скопировать правку', copied: 'Скопировано: вставь в сессию работы над кодом', copyFailed: 'Не удалось скопировать в буфер обмена',
+      ask: 'Спросить', askTitle: 'Задать вопрос про этот пункт; ответ сверяется с кодом',
+      askPlaceholder: 'Вопрос про этот пункт. Ctrl+Enter — отправить.', send: 'Спросить', thinking: 'думаю…',
+      askNote: 'Ответы берутся из кода и не меняют спеку. Хранятся до закрытия вкладки.',
+      clearChat: 'Очистить', interrupted: 'Ответа нет: страницу перезагрузили во время ожидания.',
+      seeAlso: 'См. также', referencedBy: 'Ссылаются сюда', sources: (n) => `Источники (${n})`,
+      collapseAll: 'Свернуть всё', collapseAllTitle: 'Закрыть все открытые пункты',
+      outline: 'Структура', outlineOn: 'Режим структуры: текст свёрнут, видны только заголовки. Нажми, чтобы вернуть текст.',
+      outlineOff: 'Свернуть весь текст и показать только структуру',
+      written: (a, b) => `написано ${a} из ${b}`, staleCount: (n) => `устарело: ${n}`, cost: (c) => `≈ $${c} на модель`,
+      live: 'на связи', static: 'статичная копия — запусти lazyspec, чтобы дописать',
+      staticToast: 'Это статичная копия. Запусти lazyspec в проекте, чтобы написать этот пункт.',
+    },
+  };
+  let strings = STRINGS[data.language] || STRINGS.en;
+  function t(key, ...args) {
+    const v = strings[key] ?? STRINGS.en[key];
+    return typeof v === 'function' ? v(...args) : v;
+  }
+
   let roots = data.roots;
   let nodes = new Map(data.nodes.map((n) => [n.id, n]));
   const busy = new Set();
@@ -22,10 +74,22 @@
   let outline = Boolean(savedText.outline);
   const textHidden = new Set(savedText.hidden || []);
   const textShown = new Set(savedText.shown || []);
+  // Per-item work that never touches the spec: which panel is open under an
+  // item ("change" or "ask"), the change draft, the Ask conversation and its
+  // unsent question. Lives in the tab's session only.
+  const workKey = `lazyspec-work:${data.project}`;
+  const work = Object.assign({ panels: {}, drafts: {}, chats: {}, questions: {} },
+    JSON.parse(sessionStorage.getItem(workKey) || '{}'));
+  for (const id of Object.keys(work.chats)) {
+    // A question still waiting when the page was reloaded has no answer coming.
+    work.chats[id] = work.chats[id].map((turn) => (turn.a || turn.error ? turn : { ...turn, error: 'interrupted' }));
+  }
+  const asking = new Set();
 
   function persist() {
     sessionStorage.setItem(storageKey, JSON.stringify([...open]));
     sessionStorage.setItem(textKey, JSON.stringify({ outline, hidden: [...textHidden], shown: [...textShown] }));
+    sessionStorage.setItem(workKey, JSON.stringify(work));
   }
 
   function isTextHidden(id) {
@@ -36,6 +100,7 @@
     roots = snap.roots;
     nodes = new Map(snap.nodes.map((n) => [n.id, n]));
     serverPending = new Set(snap.pending || []);
+    strings = STRINGS[snap.language] || STRINGS.en;
   }
 
   function el(tag, attrs, ...children) {
@@ -125,18 +190,18 @@
     if (!n) return null;
     const isOpen = open.has(id) && n.status !== 'stub';
     const badges = [];
-    if (busy.has(id) || serverPending.has(id)) badges.push(el('span', { class: 'badge busy' }, 'writing…'));
-    if (n.stale) badges.push(el('span', { class: 'badge stale', title: 'Source files changed since this was written' }, 'stale'));
-    if (n.status === 'na') badges.push(el('span', { class: 'badge na' }, 'n/a'));
+    if (busy.has(id) || serverPending.has(id)) badges.push(el('span', { class: 'badge busy' }, t('writing')));
+    if (n.stale) badges.push(el('span', { class: 'badge stale', title: n.staleReason === 'rules' ? t('staleRulesTitle') : t('staleTitle') }, t('stale')));
+    if (n.status === 'na') badges.push(el('span', { class: 'badge na' }, t('na')));
 
     const kidIds = (n.children || []).filter((c) => nodes.has(c));
     const showText = isOpen && !isTextHidden(id);
     const textToggle = isOpen
       ? el('button', {
         class: 'texttoggle',
-        title: showText ? 'Fold this text away, keep the sub-items' : 'Show the text again',
+        title: showText ? t('hideTextTitle') : t('showTextTitle'),
         onclick: () => toggleText(id),
-      }, showText ? 'hide text' : 'show text')
+      }, showText ? t('hideText') : t('showText'))
       : null;
 
     const head = el('div', { class: 'head' },
@@ -153,18 +218,17 @@
     const body = el('div', { class: 'body' });
     if (showText) {
       body.append(renderDescription(n.description));
-      if (live) {
-        body.append(el('div', { class: 'actions' },
-          el('button', { class: n.stale ? 'stale' : '', onclick: () => expand(id, true) },
-            n.stale ? 'Rewrite from current code' : 'Rewrite')));
-      }
+      body.append(renderActions(n));
+      const panel = work.panels[id];
+      if (panel === 'change') body.append(renderChangePanel(id));
+      if (panel === 'ask' && live) body.append(renderAskPanel(id));
       const links = (n.links || []).map((l) => chip(l.id, l.why)).filter(Boolean);
-      if (links.length) body.append(el('div', { class: 'rel' }, el('span', { class: 'label' }, 'See also'), ...links));
+      if (links.length) body.append(el('div', { class: 'rel' }, el('span', { class: 'label' }, t('seeAlso')), ...links));
       const back = backlinks(id).map((b) => chip(b)).filter(Boolean);
-      if (back.length) body.append(el('div', { class: 'rel' }, el('span', { class: 'label' }, 'Referenced by'), ...back));
+      if (back.length) body.append(el('div', { class: 'rel' }, el('span', { class: 'label' }, t('referencedBy')), ...back));
       if (n.sources && n.sources.length) {
         body.append(el('details', { class: 'src' },
-          el('summary', {}, `Sources (${n.sources.length})`),
+          el('summary', {}, t('sources', n.sources.length)),
           ...n.sources.map((s) => el('code', {}, s))));
       }
     }
@@ -174,14 +238,142 @@
     return node;
   }
 
+  function renderActions(n) {
+    const id = n.id;
+    const panel = work.panels[id];
+    const togglePanel = (kind) => {
+      if (work.panels[id] === kind) delete work.panels[id];
+      else work.panels[id] = kind;
+      persist();
+      renderKeepingRow(id);
+      const field = document.querySelector(`[data-focus="${kind}:${CSS.escape(id)}"]`);
+      if (field && work.panels[id]) field.focus();
+    };
+    const buttons = [];
+    if (live) {
+      buttons.push(el('button', { class: n.stale ? 'stale' : '', title: t('rewriteTitle'), onclick: () => expand(id, true) },
+        n.stale ? t('rewriteStale') : t('rewrite')));
+    }
+    buttons.push(el('button', { class: panel === 'change' ? 'on' : '', title: t('changeTitle'), onclick: () => togglePanel('change') },
+      t('change')));
+    if (live) {
+      buttons.push(el('button', { class: panel === 'ask' ? 'on' : '', title: t('askTitle'), onclick: () => togglePanel('ask') },
+        t('ask')));
+    }
+    return el('div', { class: 'actions' }, ...buttons);
+  }
+
+  function textField(kind, id, store, placeholder, onSubmit) {
+    const field = el('textarea', {
+      class: 'field',
+      rows: '3',
+      placeholder,
+      'data-focus': `${kind}:${id}`,
+      oninput: (e) => {
+        store[id] = e.target.value;
+        persist();
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          onSubmit();
+        }
+      },
+    });
+    field.value = store[id] || '';
+    return field;
+  }
+
+  // "Request change": lazyspec only prepares the prompt. The change itself is
+  // made in the code, elsewhere; the item turns stale and can be rewritten.
+  function renderChangePanel(id) {
+    const copy = async () => {
+      const ok = await copyText(changePrompt(nodes, id, work.drafts[id]));
+      toast(ok ? t('copied') : t('copyFailed'));
+    };
+    return el('div', { class: 'panel' },
+      textField('change', id, work.drafts, t('changePlaceholder'), copy),
+      el('div', { class: 'panel-actions' }, el('button', { class: 'primary', onclick: copy }, t('copyChange'))));
+  }
+
+  function renderAskPanel(id) {
+    const chat = work.chats[id] || [];
+    const turns = chat.map((turn) => el('div', { class: 'turn' },
+      el('div', { class: 'q' }, turn.q),
+      turn.a ? renderDescription(turn.a)
+        : turn.error ? el('div', { class: 'error' }, turn.error === 'interrupted' ? t('interrupted') : turn.error)
+          : el('div', { class: 'thinking' }, t('thinking'))));
+    const busyNow = asking.has(id);
+    const send = () => ask(id);
+    const actions = [el('button', { class: 'primary', onclick: send, ...(busyNow ? { disabled: '' } : {}) }, t('send'))];
+    if (chat.length && !busyNow) {
+      actions.push(el('button', { onclick: () => { delete work.chats[id]; persist(); renderKeepingRow(id); } }, t('clearChat')));
+    }
+    actions.push(el('span', { class: 'note' }, t('askNote')));
+    return el('div', { class: 'panel' },
+      ...turns,
+      textField('ask', id, work.questions, t('askPlaceholder'), send),
+      el('div', { class: 'panel-actions' }, ...actions));
+  }
+
+  async function ask(id) {
+    const question = (work.questions[id] || '').trim();
+    if (!question || asking.has(id)) return;
+    const chat = work.chats[id] || (work.chats[id] = []);
+    const history = chat.filter((turn) => turn.a).map(({ q, a }) => ({ q, a }));
+    const turn = { q: question };
+    chat.push(turn);
+    work.questions[id] = '';
+    asking.add(id);
+    persist();
+    render();
+    try {
+      const res = await fetch(`/api/ask/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question, history }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || res.statusText);
+      turn.a = body.answer || '…';
+    } catch (e) {
+      turn.error = String(e.message || e);
+    } finally {
+      asking.delete(id);
+      persist();
+      render();
+    }
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Clipboard API unavailable (e.g. some file:// pages): fall back.
+    }
+    const area = el('textarea', { style: 'position:fixed;top:0;left:0;opacity:0' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+
   // ▸ / ▾ for written nodes, + for nodes that would be written on click.
   function chevron(n, isOpen) {
     if (n.status === 'stub') {
-      return el('button', { class: 'tog stub', title: 'Not written yet: click to write', onclick: () => onTitle(n.id) }, '+');
+      return el('button', { class: 'tog stub', title: t('stubTitle'), onclick: () => onTitle(n.id) }, '+');
     }
     return el('button', {
       class: 'tog',
-      title: isOpen ? 'Collapse' : 'Expand',
+      title: isOpen ? t('collapse') : t('expand'),
       'aria-expanded': String(isOpen),
       onclick: () => onTitle(n.id),
     }, isOpen ? '▾' : '▸');
@@ -210,14 +402,13 @@
     const anyOpen = [...open].some((id) => nodes.has(id));
     const btn = (label, title, onclick, extra) => el('button', { title, onclick, ...extra }, label);
     tools.replaceChildren(
-      btn('Collapse all', 'Close every open item', () => {
+      btn(t('collapseAll'), t('collapseAllTitle'), () => {
         open.clear();
         persist();
         render();
         window.scrollTo(0, 0);
       }, anyOpen ? {} : { disabled: '' }),
-      btn('Outline', outline ? 'Outline mode is on: text is folded, only structure shows. Click to show text again.'
-        : 'Fold all text away and show only the structure', () => {
+      btn(t('outline'), outline ? t('outlineOn') : t('outlineOff'), () => {
         outline = !outline;
         textHidden.clear();
         textShown.clear();
@@ -227,8 +418,19 @@
     );
   }
 
+  // Re-rendering rebuilds the tree; keep the caret in a text field being typed in.
   function render() {
+    const active = document.activeElement;
+    const focusKey = active && active.dataset ? active.dataset.focus : null;
+    const selection = focusKey && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
     tree.replaceChildren(...roots.map(renderNode).filter(Boolean));
+    if (focusKey) {
+      const again = tree.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`);
+      if (again) {
+        again.focus({ preventScroll: true });
+        if (selection) again.setSelectionRange(...selection);
+      }
+    }
     renderMeta();
     renderTools();
     renderCrumbs();
@@ -239,11 +441,11 @@
     const expanded = all.filter((n) => n.status !== 'stub').length;
     const stale = all.filter((n) => n.stale).length;
     const cost = all.reduce((s, n) => s + ((n.meta && n.meta.costUsd) || 0), 0);
-    const parts = [`${expanded} of ${all.length} written`];
-    if (stale) parts.push(`${stale} stale`);
-    if (cost) parts.push(`≈ $${cost.toFixed(2)} of model time`);
+    const parts = [t('written', expanded, all.length)];
+    if (stale) parts.push(t('staleCount', stale));
+    if (cost) parts.push(t('cost', cost.toFixed(2)));
     meta.replaceChildren(parts.join(' · '), ' · ',
-      live ? el('span', { class: 'live' }, 'live') : 'static copy — run lazyspec to write more');
+      live ? el('span', { class: 'live' }, t('live')) : t('static'));
   }
 
   function ancestry(id) {
@@ -275,7 +477,7 @@
   }
 
   async function expand(id, force) {
-    if (!live) { toast('This is a static copy. Run lazyspec in the project to write this part.'); return; }
+    if (!live) { toast(t('staticToast')); return; }
     if (busy.has(id)) return;
     busy.add(id);
     errors.delete(id);

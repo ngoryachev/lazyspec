@@ -11,14 +11,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SECTIONS, SECTION_IDS, sectionText } from './sections.js';
 import { sha1, slugify } from './util.js';
+import { PROMPT_VERSION } from './prompts.js';
 
+// The spec is worth more than the quota it costs: the strongest model, and
+// room to read all the code a node needs.
 export const DEFAULT_CONFIG = {
-  version: 1,
+  version: 2,
   language: 'en',
-  model: 'sonnet',
-  maxTurns: 15,
+  model: 'opus',
+  maxTurns: 40,
   maxConcurrent: 2,
 };
+
+// Version 1 wrote its defaults into every config; those were never a choice.
+const V1_DEFAULTS = { model: 'sonnet', maxTurns: 15 };
 
 const CACHE_GITIGNORE = 'spec.html\ntmp/\n';
 
@@ -41,6 +47,18 @@ export class Store {
     let languageChangedFrom = null;
     if (fs.existsSync(configPath)) {
       this.config = { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(configPath, 'utf8')) };
+      if ((this.config.version ?? 1) < 2) {
+        const moved = [];
+        for (const [key, old] of Object.entries(V1_DEFAULTS)) {
+          if (this.config[key] === old) {
+            this.config[key] = DEFAULT_CONFIG[key];
+            moved.push(`${key} ${old} → ${DEFAULT_CONFIG[key]}`);
+          }
+        }
+        this.config.version = DEFAULT_CONFIG.version;
+        writeJson(configPath, this.config);
+        if (moved.length) this.notices.push(`Config updated to the new defaults: ${moved.join(', ')}.`);
+      }
       if (initialConfig.language && initialConfig.language !== this.config.language) {
         languageChangedFrom = this.config.language;
         this.config.language = initialConfig.language;
@@ -72,6 +90,10 @@ export class Store {
       }
     }
     if (languageChangedFrom) this.notices.push(this.languageNotice(languageChangedFrom));
+    const outdated = [...this.nodes.values()].filter((n) => this.staleReason(n) === 'rules');
+    if (outdated.length) {
+      this.notices.push(`${outdated.length} node(s) were written under older rules (docs could count as proof) and are marked stale: ${outdated.map((n) => n.id).join(', ')}. They are rewritten when you click "Rewrite" (or \`lazyspec expand <id> --force\`).`);
+    }
     return this;
   }
 
@@ -179,9 +201,17 @@ export class Store {
     return sha1([...sources].sort().map((s) => `${s}:${this.fileHash(s)}`).join('\n'));
   }
 
+  // null when the node can be trusted; 'rules' when it was written under older
+  // writing rules; 'sources' when its source files changed since.
+  staleReason(node) {
+    if (node.status === 'stub') return null;
+    if ((node.meta?.promptVersion ?? 1) < PROMPT_VERSION) return 'rules';
+    if (!node.sourceHash) return null;
+    return this.hashSources(node.sources) !== node.sourceHash ? 'sources' : null;
+  }
+
   isStale(node) {
-    if (node.status === 'stub' || !node.sourceHash) return false;
-    return this.hashSources(node.sources) !== node.sourceHash;
+    return this.staleReason(node) !== null;
   }
 
   normalizeSources(sources) {
@@ -218,7 +248,7 @@ export class Store {
     node.description = String(result.description ?? '').trim();
     node.sources = this.normalizeSources(result.sources);
     node.sourceHash = this.hashSources(node.sources);
-    node.meta = { ...meta, expandedAt: new Date().toISOString() };
+    node.meta = { ...meta, promptVersion: PROMPT_VERSION, expandedAt: new Date().toISOString() };
 
     const children = [];
     if (node.status === 'expanded') {
@@ -281,7 +311,10 @@ export class Store {
       if (this.nodes.has(m[1])) addLink(m[1], '');
     }
 
-    node.links = [...links.values()];
+    // A node's own parts are already listed as parts; [[id]] mentions of them
+    // in the text are not cross-references.
+    const own = new Set(node.children ?? []);
+    node.links = [...links.values()].filter((l) => !own.has(l.id));
     this.save(node);
     return [...changed];
   }
@@ -298,7 +331,10 @@ export class Store {
     const numbers = this.numbers();
     const nodes = [...this.nodes.values()]
       .filter((n) => numbers.has(n.id))
-      .map((n) => ({ ...n, number: numbers.get(n.id), stale: this.isStale(n) }));
+      .map((n) => {
+        const staleReason = this.staleReason(n);
+        return { ...n, number: numbers.get(n.id), stale: staleReason !== null, staleReason };
+      });
     nodes.sort((a, b) => compareNumbers(a.number, b.number));
     return {
       project: projectName,

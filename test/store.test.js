@@ -7,8 +7,8 @@ import { Store } from '../src/store.js';
 import { SECTION_IDS } from '../src/sections.js';
 import { slugify } from '../src/util.js';
 import { Expander } from '../src/expand.js';
-import { buildExpandPrompt } from '../src/prompts.js';
-import { parseClaudeOutput, buildClaudeArgs, claudeEnv } from '../src/llm.js';
+import { buildExpandPrompt, SYSTEM_PROMPT } from '../src/prompts.js';
+import { parseClaudeOutput, buildClaudeArgs, claudeEnv, runWithTurnRetry } from '../src/llm.js';
 import { renderHtml } from '../src/render.js';
 import { scanProject } from '../src/scan.js';
 
@@ -53,7 +53,7 @@ test('applyExpansion adds children, links, dedups and numbers', () => {
     ],
     links: [
       { id: 'session-storage', title: 'Session storage', summary: 'Tokens kept on device', parent: 'data', why: 'login stores a token' },
-      { id: 'sign-in', why: 'self child is fine' },
+      { id: 'sign-in', why: 'own part: dropped, it is listed as a part already' },
     ],
     sources: ['src/auth.js', '../outside.js', 'missing.js'],
   }, { costUsd: 0.01 });
@@ -63,7 +63,7 @@ test('applyExpansion adds children, links, dedups and numbers', () => {
   assert.deepEqual(f.children, ['sign-in']);
   assert.deepEqual(f.sources, ['src/auth.js']);
   assert.ok(f.sourceHash);
-  assert.deepEqual(f.links.map((l) => l.id).sort(), ['data', 'scenarios', 'session-storage', 'sign-in']);
+  assert.deepEqual(f.links.map((l) => l.id).sort(), ['data', 'scenarios', 'session-storage']);
   assert.equal(store.get('session-storage').parent, 'data');
   assert.deepEqual(store.get('data').children, ['session-storage']);
   assert.equal(store.numbers().get('sign-in'), '3.1');
@@ -205,4 +205,88 @@ test('--lang on an existing spec switches language and renames sections only', (
 
   // Same language again: nothing to report.
   assert.deepEqual(new Store(dir).open({ language: 'ru' }).notices, []);
+});
+
+test('expansion prompt treats docs as a map and code as proof', () => {
+  const dir = tmpProject();
+  const store = new Store(dir).open();
+  assert.match(SYSTEM_PROMPT, /code is the source of truth/);
+  assert.match(SYSTEM_PROMPT, /never as proof of behavior/);
+  const prompt = buildExpandPrompt({ store, id: 'scenarios', scan: { text: 'scan' } });
+  assert.match(prompt, /code files that confirm the behavior/);
+  assert.match(prompt, /never alone/);
+  assert.match(prompt, /No length limit/);
+  assert.doesNotMatch(prompt, /At most ~\d+ words/);
+});
+
+test('a v1 config moves off its written-in defaults, explicit choices stay', () => {
+  const dir = tmpProject();
+  fs.mkdirSync(path.join(dir, '.lazyspec'), { recursive: true });
+  const cfg = path.join(dir, '.lazyspec', 'config.json');
+  fs.writeFileSync(cfg, JSON.stringify({ version: 1, language: 'ru', model: 'sonnet', maxTurns: 15, maxConcurrent: 2 }));
+  const store = new Store(dir).open();
+  assert.equal(store.config.model, 'opus');
+  assert.equal(store.config.maxTurns, 40);
+  assert.equal(store.config.language, 'ru');
+  assert.equal(JSON.parse(fs.readFileSync(cfg, 'utf8')).version, 2);
+  assert.match(store.notices.join('\n'), /model sonnet → opus, maxTurns 15 → 40/);
+  assert.deepEqual(new Store(dir).open().notices, [], 'migrates once');
+
+  fs.writeFileSync(cfg, JSON.stringify({ version: 1, model: 'haiku', maxTurns: 25 }));
+  const custom = new Store(dir).open();
+  assert.equal(custom.config.model, 'haiku');
+  assert.equal(custom.config.maxTurns, 25);
+});
+
+test('nodes written under older rules are stale until rewritten', () => {
+  const dir = tmpProject();
+  const store = new Store(dir).open();
+  store.applyExpansion('purpose', { applicable: true, description: 'from README', children: [], links: [], sources: ['README.md'] });
+  assert.equal(store.staleReason(store.get('purpose')), null);
+  // What a node written by an earlier lazyspec looks like: no promptVersion.
+  const old = store.get('purpose');
+  old.meta = { model: 'sonnet' };
+  store.save(old);
+
+  const reopened = new Store(dir).open();
+  assert.equal(reopened.staleReason(reopened.get('purpose')), 'rules');
+  assert.match(reopened.notices.join('\n'), /1 node\(s\) were written under older rules.*purpose/);
+  const snap = reopened.snapshot('demo').nodes.find((n) => n.id === 'purpose');
+  assert.equal(snap.stale, true);
+  assert.equal(snap.staleReason, 'rules');
+  assert.equal(reopened.staleReason(reopened.get('scenarios')), null, 'stubs are never stale');
+
+  reopened.applyExpansion('purpose', { applicable: true, description: 'from code', children: [], links: [], sources: ['src/auth.js'] });
+  assert.equal(reopened.staleReason(reopened.get('purpose')), null);
+});
+
+test('a call that hits the turn limit is retried once with twice the turns', async () => {
+  const seen = [];
+  const runner = async (args) => {
+    seen.push(args.maxTurns);
+    if (args.maxTurns < 80) throw new Error('claude failed (error_max_turns): ');
+    return { output: { ok: true }, meta: {} };
+  };
+  const out = await runWithTurnRetry(runner, { maxTurns: 40 });
+  assert.deepEqual(seen, [40, 80]);
+  assert.deepEqual(out.output, { ok: true });
+
+  const failing = async () => { throw new Error('claude failed (error_max_turns): '); };
+  await assert.rejects(runWithTurnRetry(failing, { maxTurns: 40 }), /error_max_turns/);
+  const other = async () => { throw new Error('boom'); };
+  await assert.rejects(runWithTurnRetry(other, { maxTurns: 40 }), /boom/);
+});
+
+test('mentions of a node\'s own parts are not cross-references', () => {
+  const dir = tmpProject();
+  const store = new Store(dir).open();
+  store.applyExpansion('features', {
+    applicable: true,
+    description: 'Sign-in details in [[sign-in]]; data in [[data]].',
+    children: [{ id: 'sign-in', title: 'Sign in', summary: '' }],
+    links: [{ id: 'sign-in', why: 'dup' }],
+    sources: [],
+  });
+  assert.deepEqual(store.get('features').children, ['sign-in']);
+  assert.deepEqual(store.get('features').links.map((l) => l.id), ['data']);
 });

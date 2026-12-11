@@ -1,5 +1,5 @@
 import { buildExpandPrompt, NODE_SCHEMA, SYSTEM_PROMPT } from './prompts.js';
-import { runClaude } from './llm.js';
+import { runClaude, runWithTurnRetry } from './llm.js';
 
 // Serializes LLM work: one in-flight call per node, a few calls at most overall.
 export class Expander {
@@ -49,14 +49,14 @@ export class Expander {
     const prompt = buildExpandPrompt({ store, id, scan: this.scan });
     const started = Date.now();
     this.log(`expanding ${id}…`);
-    const { output, meta } = await this.runner({
+    const { output, meta } = await runWithTurnRetry(this.runner, {
       cwd: store.projectDir,
       prompt,
       systemPrompt: SYSTEM_PROMPT,
       schema: NODE_SCHEMA,
       model: store.config.model,
       maxTurns: store.config.maxTurns,
-    });
+    }, (msg) => this.log(`${id}: ${msg}`));
     const changed = store.applyExpansion(id, output, meta);
     const cost = meta.costUsd != null ? `, ~$${meta.costUsd.toFixed(3)}` : '';
     this.log(`expanded ${id} in ${((Date.now() - started) / 1000).toFixed(1)}s (${meta.turns ?? '?'} turns${cost})`);

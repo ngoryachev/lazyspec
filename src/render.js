@@ -10,7 +10,10 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'clien
 
 export function renderHtml(snapshot) {
   const css = fs.readFileSync(path.join(clientDir, 'app.css'), 'utf8');
-  const js = fs.readFileSync(path.join(clientDir, 'app.js'), 'utf8');
+  // context.js is an ES module for the server; in the page its functions are
+  // plain globals for app.js.
+  const shared = fs.readFileSync(path.join(clientDir, 'context.js'), 'utf8').replace(/^export /gm, '');
+  const js = `${shared}\n${fs.readFileSync(path.join(clientDir, 'app.js'), 'utf8')}`;
   const json = JSON.stringify(snapshot).replace(/</g, '\\u003c');
   const title = escapeHtml(`${snapshot.project} — spec`);
   return `<!doctype html>

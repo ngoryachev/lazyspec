@@ -1,9 +1,16 @@
 import { languageName } from './sections.js';
 import { truncate } from './util.js';
 
+// Bump when the writing rules change in a way that makes earlier nodes
+// untrustworthy: nodes written under an older version are shown as stale.
+// 2: behavior must be confirmed by code (docs are only a map); no length caps.
+export const PROMPT_VERSION = 2;
+
 export const SYSTEM_PROMPT = `You are lazyspec. You document a software project as a behavioral specification, one node at a time, on demand.
 A behavioral spec says what the system does for its users and clients: behavior, rules, states, inputs and outcomes. It does not describe code structure; code appears only in "sources".
-You have read-only file tools and run in the project root. Be economical: locate with Glob/Grep, then Read only the ranges you need. Stop reading as soon as you can describe the node accurately.
+The spec is a projection of the code: the code is the source of truth. Documentation (README, docs/, comments) may be outdated; use it only as a map to find where behavior lives, never as proof of behavior.
+Every behavior you state must be confirmed by code you actually read. If the docs claim something you cannot find in the code, do not state it as behavior: mention briefly that it is documented but not found in code.
+Accuracy and completeness matter more than speed or tokens. You have read-only file tools and run in the project root. Locate with Glob/Grep, then read all the code that implements this node's scope: entry points, branches, defaults, limits, error paths. Do not read code unrelated to this node.
 Never invent behavior. If the code does not show something, say so briefly or put it under open questions.
 Answer only with the structured output.`;
 
@@ -61,10 +68,10 @@ export function buildExpandPrompt({ store, id, scan }) {
   ];
 
   if (parent) {
-    lines.push('', `Parent description (${parent.title}):`, truncate(parent.description || parent.summary, 800));
+    lines.push('', `Parent description (${parent.title}):`, truncate(parent.description || parent.summary, 6000));
     const siblings = (parent.children ?? []).filter((c) => c !== id).map((c) => store.get(c)).filter(Boolean);
     if (siblings.length) {
-      lines.push('Siblings (do not repeat their content):', ...siblings.map((s) => `- [${s.id}] ${s.title}`));
+      lines.push('Siblings (do not repeat their content):', ...siblings.map((s) => `- [${s.id}] ${s.title}${s.summary ? ` — ${s.summary}` : ''}`));
     }
     const hints = chain.flatMap((n) => n.sources ?? []);
     if (hints.length) lines.push(`Files the parent nodes were written from: ${[...new Set(hints)].slice(0, 30).join(', ')}`);
@@ -80,10 +87,10 @@ export function buildExpandPrompt({ store, id, scan }) {
     '',
     'Return:',
     '- applicable: false only if this node does not apply to this project at all; then description is one sentence saying why, and children/links are empty.',
-    '- description: the behavior of this node, concrete and checkable (states, rules, limits, who/when). At most ~180 words, short paragraphs or "- " bullet lines. You may reference known nodes inline as [[id]].',
-    '- children: 0–8 narrower behaviors that together cover this node completely, without overlapping siblings. Empty if the node is atomic. id is a new English kebab-case id, or an existing id when it is the same thing.',
-    '- links: 0–6 cross-references to related behaviors elsewhere in the spec, each with a short "why". Prefer existing ids. For a target not in the list, also give title, summary and parent (an existing id where it belongs).',
-    '- sources: repo-relative paths of the files you actually used.',
+    '- description: the behavior of this node, concrete and checkable (states, rules, defaults, limits, errors, who/when), complete for its scope: every option, rule and outcome the code implements here is either stated or covered by a child. No length limit, but no filler: short paragraphs, **bold** labels and "- " bullet lines. When the text would get long, describe the node at its own level and move separable behaviors into children rather than dropping them. You may reference known nodes inline as [[id]].',
+    '- children: narrower behaviors that together cover this node completely, without overlapping siblings; as many as the code has (usually 0–12). Empty if the node is atomic. id is a new English kebab-case id, or an existing id when it is the same thing.',
+    '- links: cross-references to related behaviors elsewhere in the spec, each with a short "why"; only real dependencies. Prefer existing ids. For a target not in the list, also give title, summary and parent (an existing id where it belongs).',
+    '- sources: repo-relative paths of the code files that confirm the behavior you describe. Documentation files may be added only alongside code, never alone, unless applicable is false.',
   );
   return lines.join('\n');
 }
