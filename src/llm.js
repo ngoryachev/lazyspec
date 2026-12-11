@@ -1,0 +1,108 @@
+// Runs one headless Claude Code call (`claude -p`) on the user's own Claude
+// login. Read-only tools, structured output, no MCP servers, no session saved.
+
+import { spawn } from 'node:child_process';
+
+// claude-mem (and similar memory plugins) hook into every Claude Code session.
+// A nested call must not record observations: that would spend the same quota
+// a second time. CLAUDE_MEM_INTERNAL is what claude-mem sets for its own
+// observer; the DISABLE_* switches cover the hook paths explicitly.
+const ISOLATION_ENV = {
+  CLAUDE_MEM_INTERNAL: '1',
+  CLAUDE_MEM_DISABLE_TOOL_HOOKS: '1',
+  CLAUDE_MEM_DISABLE_OBSERVATION: '1',
+  CLAUDE_MEM_DISABLE_SUMMARY: '1',
+};
+
+const READ_ONLY_TOOLS = 'Read,Grep,Glob';
+
+export function buildClaudeArgs({ model, maxTurns, systemPrompt, schema }) {
+  const args = [
+    '-p',
+    '--output-format', 'json',
+    '--json-schema', JSON.stringify(schema),
+    '--system-prompt', systemPrompt,
+    '--tools', READ_ONLY_TOOLS,
+    '--allowedTools', READ_ONLY_TOOLS,
+    '--strict-mcp-config',
+    '--no-session-persistence',
+    '--max-turns', String(maxTurns),
+  ];
+  if (model) args.push('--model', model);
+  return args;
+}
+
+export function claudeEnv(base = process.env) {
+  const env = { ...base, ...ISOLATION_ENV };
+  // Started from inside a Claude Code session, these would make the child
+  // believe it is part of that session.
+  delete env.CLAUDECODE;
+  delete env.CLAUDE_CODE_ENTRYPOINT;
+  return env;
+}
+
+export function runClaude({ cwd, prompt, systemPrompt, schema, model, maxTurns, bin = process.env.LAZYSPEC_CLAUDE_BIN || 'claude' }) {
+  const args = buildClaudeArgs({ model, maxTurns, systemPrompt, schema });
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { cwd, env: claudeEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', (e) => reject(new Error(`Cannot start ${bin}: ${e.message}`)));
+    child.on('close', (code) => {
+      try {
+        resolve(parseClaudeOutput(stdout, { code, stderr }));
+      } catch (e) {
+        reject(e);
+      }
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+export function parseClaudeOutput(stdout, { code = 0, stderr = '' } = {}) {
+  let envelope;
+  try {
+    envelope = JSON.parse(stdout);
+  } catch {
+    throw new Error(`claude exited with ${code}: ${tail(stderr || stdout)}`);
+  }
+  const meta = {
+    model: Object.keys(envelope.modelUsage ?? {})[0],
+    costUsd: envelope.total_cost_usd,
+    durationMs: envelope.duration_ms,
+    turns: envelope.num_turns,
+    inputTokens: sumUsage(envelope.usage, ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']),
+    outputTokens: envelope.usage?.output_tokens,
+  };
+  if (envelope.is_error || (envelope.subtype && envelope.subtype !== 'success')) {
+    throw new Error(`claude failed (${envelope.subtype ?? 'error'}): ${tail(String(envelope.result ?? stderr))}`);
+  }
+  let output = envelope.structured_output;
+  if (!output && typeof envelope.result === 'string') output = extractJson(envelope.result);
+  if (!output || typeof output !== 'object') {
+    throw new Error(`claude returned no structured output: ${tail(String(envelope.result ?? ''))}`);
+  }
+  return { output, meta };
+}
+
+function extractJson(text) {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fenced ? fenced[1] : text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    return null;
+  }
+}
+
+function sumUsage(usage, keys) {
+  if (!usage) return undefined;
+  return keys.reduce((s, k) => s + (usage[k] ?? 0), 0);
+}
+
+function tail(s, n = 600) {
+  const t = String(s).trim();
+  return t.length > n ? `…${t.slice(-n)}` : t;
+}

@@ -1,0 +1,16 @@
+{
+  "name": "lazyspec",
+  "version": "0.1.0",
+  "description": "Lazy, on-demand behavioral spec for any software project",
+  "type": "module",
+  "bin": {
+    "lazyspec": "bin/lazyspec.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "private": true
+}
