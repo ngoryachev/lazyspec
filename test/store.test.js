@@ -293,3 +293,55 @@ test('mentions of a node\'s own parts are not cross-references', () => {
   assert.deepEqual(store.get('features').children, ['sign-in']);
   assert.deepEqual(store.get('features').links.map((l) => l.id), ['data']);
 });
+
+// A runner that writes each section with two parts and each part as a leaf;
+// `fail` names nodes whose call throws.
+function treeRunner({ fail = [], calls = [] } = {}) {
+  return async ({ prompt }) => {
+    const id = prompt.match(/^Node to expand: \S+ \[([^\]]+)\]/m)[1];
+    calls.push(id);
+    await new Promise((r) => setTimeout(r, 1));
+    if (fail.includes(id)) throw new Error(`no luck with ${id}`);
+    const children = id.includes('-part-') ? [] : [1, 2].map((i) => ({ id: `${id}-part-${i}`, title: `${id} part ${i}`, summary: '' }));
+    return { output: { applicable: true, description: 'd', children, links: [], sources: [] }, meta: { costUsd: 0.01 } };
+  };
+}
+
+test('write all writes every stub and the stubs they create, once each', async () => {
+  const dir = tmpProject();
+  const store = new Store(dir).open();
+  const calls = [];
+  const fail = ['purpose-part-1'];
+  const progress = [];
+  const expander = new Expander({ store, scan: { text: 'scan' }, runner: treeRunner({ fail, calls }) });
+  const job = expander.buildAll({ onProgress: () => progress.push(1) });
+  assert.equal(expander.buildAll(), job, 'a second press joins the running job');
+  assert.equal(expander.buildStatus().running, true);
+  await job.done;
+
+  const status = expander.buildStatus();
+  assert.equal(status.running, false);
+  assert.equal(status.reason, 'done');
+  assert.equal(status.written, SECTION_IDS.length * 3 - 1);
+  assert.equal(status.failed, 1);
+  assert.equal(status.left, 1, 'only the failed node is still a stub');
+  assert.equal(calls.length, new Set(calls).size, 'no node is tried twice');
+  assert.deepEqual(calls.slice(0, SECTION_IDS.length), SECTION_IDS, 'sections first, in order');
+  assert.ok(Math.abs(status.costUsd - status.written * 0.01) < 1e-9);
+  assert.equal(progress.length, calls.length + 1);
+});
+
+test('write all stops on request and pauses at its limit', async () => {
+  const store = new Store(tmpProject()).open();
+  const expander = new Expander({ store, scan: { text: 'scan' }, runner: treeRunner() });
+  const job = expander.buildAll();
+  expander.stopBuild();
+  await job.done;
+  assert.equal(expander.buildStatus().reason, 'stopped');
+  assert.ok(job.written <= store.config.maxConcurrent, 'only the calls already started finish');
+
+  const limited = expander.buildAll({ limit: 3 });
+  await limited.done;
+  assert.equal(expander.buildStatus().reason, 'limit');
+  assert.equal(limited.written, 3);
+});

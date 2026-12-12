@@ -152,6 +152,7 @@ test('server answers questions and refuses posts from other sites', async () => 
     assert.equal((await post('/api/ask/nope', { question: 'x' })).status, 404);
     assert.equal((await post('/api/ask/sign-in', { question: 'x' }, { origin: 'https://evil.example' })).status, 403);
     assert.equal((await post('/api/expand/sign-in', {}, { origin: 'https://evil.example' })).status, 403);
+    assert.equal((await post('/api/build-all', {}, { origin: 'https://evil.example' })).status, 403);
     assert.equal(seen.length, 1, 'refused requests never reach the model');
   });
 });

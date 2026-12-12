@@ -44,6 +44,30 @@ renamed at once, new nodes are written in the new language, and already written
 nodes stay as they are until you rewrite them (`expand <id> --force` or
 **Rewrite** on the page).
 
+### Write all
+
+The red **⚠ Write all** button on the live page gives up laziness on purpose: it
+writes every unwritten item, then the items those create, until nothing is
+left. That can be dozens or hundreds of model calls (about 20 s and $0.1 each
+with Sonnet), all out of your Claude quota, so it asks first. It runs in the
+background, two items at a time (`maxConcurrent`), sections first; the button
+turns into **Stop** with the progress, next to **Pause**. Both let the items
+already being written finish; a paused run goes on with **Resume**. When the
+Claude quota runs out, the run pauses by itself and retries the refused item on
+resume. Written items are not rewritten, an item that fails is skipped for the
+rest of the run, and one run writes at most 200 items: press it again to go on.
+
+### Quota
+
+The live page shows your Claude subscription quota in the top right corner:
+each window Claude Code reports (five hours, a week) with how much of it is
+used, yellow from 75%, red from 90% or when it ran out. It comes from the
+`rate_limit_event` messages every `claude -p` call prints, so it updates with
+each written item and each answer. On start, if the last known value is older
+than 15 minutes, lazyspec makes one tiny Haiku call (about $0.001) to learn it;
+clicking the quota does the same. The last value is kept in
+`.lazyspec/tmp/quota.json`, which is not committed.
+
 ## Working with a written item
 
 The spec only ever comes from the code. Two buttons under a written item help

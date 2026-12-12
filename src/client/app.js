@@ -29,6 +29,22 @@
       written: (a, b) => `${a} of ${b} written`, staleCount: (n) => `${n} stale`, cost: (c) => `≈ $${c} of model time`,
       live: 'live', static: 'static copy — run lazyspec to write more',
       staticToast: 'This is a static copy. Run lazyspec in the project to write this part.',
+      buildAll: 'Write all', buildAllTitle: 'Write every unwritten item at once, and the items they create, until nothing is left. Spends a lot of quota.',
+      buildAllConfirm: (n, limit) => `Write the WHOLE spec at once?\n\n${n} item(s) are not written yet, and each written item adds new ones, so this can be dozens or hundreds of model calls (about 20 s and $0.1 each with sonnet). They all come out of your Claude quota.\n\nAt most ${limit} items per run; written items are not rewritten. You can stop at any time: items already being written will finish.`,
+      buildAllRunning: (w, left) => `Stop · ${w} written, ${left} left`, buildAllStopping: 'Stopping…',
+      buildAllStopTitle: 'Stop after the items being written now',
+      buildAllDone: (w, f, c) => `Write all finished: ${w} written${f ? `, ${f} failed` : ''}, ≈ $${c}`,
+      buildAllStopped: (w) => `Write all stopped: ${w} written`,
+      buildAllLimit: (w) => `Write all paused after ${w} items: press it again to go on`,
+      pause: 'Pause', pauseTitle: 'Start no new items; the ones being written finish', resume: 'Resume',
+      resumeTitle: 'Go on writing', pausedLabel: (w, left) => `Stop · paused, ${w} written, ${left} left`,
+      pausing: (n) => `Pausing · ${n} finishing`,
+      quotaPausedTitle: 'The quota ran out, so writing paused. Resume once it resets.',
+      quotaPausedToast: 'The Claude quota ran out: Write all is paused. Resume once it resets.',
+      quota: 'Quota', quotaUnknown: 'Quota: ?', quotaChecking: 'Quota: checking…', quotaOut: 'out',
+      quotaWindows: { five_hour: '5 h', seven_day: 'week', seven_day_opus: 'week Opus', seven_day_sonnet: 'week Sonnet' },
+      quotaTitle: (lines, at) => `Claude subscription quota, as the last call reported it${at ? ` (${at})` : ''}:\n${lines}\n\nClick to check now: one tiny Haiku call.`,
+      quotaResets: (when) => `resets ${when}`,
     },
     ru: {
       writing: 'пишется…', stale: 'устарело', staleTitle: 'Исходные файлы изменились после того, как это было написано',
@@ -51,6 +67,22 @@
       written: (a, b) => `написано ${a} из ${b}`, staleCount: (n) => `устарело: ${n}`, cost: (c) => `≈ $${c} на модель`,
       live: 'на связи', static: 'статичная копия — запусти lazyspec, чтобы дописать',
       staticToast: 'Это статичная копия. Запусти lazyspec в проекте, чтобы написать этот пункт.',
+      buildAll: 'Написать всё', buildAllTitle: 'Написать разом все ненаписанные пункты и те, что появятся по ходу, пока не останется ни одного. Тратит много квоты.',
+      buildAllConfirm: (n, limit) => `Написать ВСЮ спеку разом?\n\nНе написано пунктов: ${n}. Каждый написанный пункт добавляет новые, так что это могут быть десятки и сотни вызовов модели (на sonnet около 20 с и $0.1 каждый). Всё это тратит квоту Claude.\n\nЗа один запуск не больше ${limit} пунктов; уже написанные не переписываются. Остановить можно в любой момент: пункты, которые уже пишутся, допишутся.`,
+      buildAllRunning: (w, left) => `Стоп · написано ${w}, осталось ${left}`, buildAllStopping: 'Останавливаю…',
+      buildAllStopTitle: 'Остановить после пунктов, которые пишутся сейчас',
+      buildAllDone: (w, f, c) => `«Написать всё» закончено: написано ${w}${f ? `, с ошибкой ${f}` : ''}, ≈ $${c}`,
+      buildAllStopped: (w) => `«Написать всё» остановлено: написано ${w}`,
+      buildAllLimit: (w) => `«Написать всё» на паузе после ${w} пунктов: нажми ещё раз, чтобы продолжить`,
+      pause: 'Пауза', pauseTitle: 'Не начинать новые пункты; те, что пишутся, допишутся', resume: 'Продолжить',
+      resumeTitle: 'Писать дальше', pausedLabel: (w, left) => `Стоп · пауза, написано ${w}, осталось ${left}`,
+      pausing: (n) => `Пауза · дописываются ${n}`,
+      quotaPausedTitle: 'Квота кончилась, поэтому запись на паузе. Продолжи, когда она сбросится.',
+      quotaPausedToast: 'Квота Claude кончилась: «Написать всё» на паузе. Продолжи, когда она сбросится.',
+      quota: 'Квота', quotaUnknown: 'Квота: ?', quotaChecking: 'Квота: проверяю…', quotaOut: 'кончилась',
+      quotaWindows: { five_hour: '5 ч', seven_day: 'неделя', seven_day_opus: 'неделя Opus', seven_day_sonnet: 'неделя Sonnet' },
+      quotaTitle: (lines, at) => `Квота подписки Claude по последнему вызову${at ? ` (${at})` : ''}:\n${lines}\n\nНажми, чтобы проверить сейчас: один крошечный вызов Haiku.`,
+      quotaResets: (when) => `сброс ${when}`,
     },
   };
   let strings = STRINGS[data.language] || STRINGS.en;
@@ -101,6 +133,108 @@
     nodes = new Map(snap.nodes.map((n) => [n.id, n]));
     serverPending = new Set(snap.pending || []);
     strings = STRINGS[snap.language] || STRINGS.en;
+    const wasRunning = Boolean(build && build.running);
+    const wasQuotaPaused = Boolean(build && build.pauseReason === 'quota');
+    build = snap.build || null;
+    quota = snap.quota || null;
+    if (!wasQuotaPaused && build && build.pauseReason === 'quota') toast(t('quotaPausedToast'), 8000);
+    if (snap.buildLimit) buildLimit = snap.buildLimit;
+    if (wasRunning && build && !build.running) {
+      const w = build.written;
+      toast(build.reason === 'stopped' ? t('buildAllStopped', w)
+        : build.reason === 'limit' ? t('buildAllLimit', w)
+          : t('buildAllDone', w, build.failed, (build.costUsd || 0).toFixed(2)), 6000);
+    }
+    if ((build && build.running) || (quota && quota.probing)) schedulePoll();
+  }
+
+  // While "Write all" runs, the page follows its progress.
+  let build = data.build || null;
+  let buildLimit = data.buildLimit || 200;
+  let quota = data.quota || null;
+  let pollTimer = null;
+  function schedulePoll() {
+    if (pollTimer) return;
+    pollTimer = setTimeout(async () => {
+      pollTimer = null;
+      await refresh();
+      render();
+    }, 2000);
+  }
+
+  async function postBuild(path) {
+    try {
+      const res = await fetch(path, { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || res.statusText);
+      applySnapshot(body);
+    } catch (e) {
+      toast(String(e.message || e));
+    }
+    render();
+  }
+
+  function buildAllButtons() {
+    if (!live) return [];
+    if (build && build.running) {
+      const quotaPaused = build.pauseReason === 'quota';
+      const pause = build.paused
+        ? el('button', {
+          class: 'danger', title: quotaPaused ? t('quotaPausedTitle') : t('resumeTitle'),
+          onclick: () => postBuild('/api/build-all/resume'),
+          ...(build.stopping ? { disabled: '' } : {}),
+        }, build.inFlight ? t('pausing', build.inFlight) : `▶\uFE0E ${t('resume')}`)
+        : el('button', {
+          class: 'danger', title: t('pauseTitle'),
+          onclick: () => postBuild('/api/build-all/pause'),
+          ...(build.stopping ? { disabled: '' } : {}),
+        }, `‖ ${t('pause')}`);
+      const stop = el('button', {
+        class: 'danger on', title: t('buildAllStopTitle'),
+        onclick: () => postBuild('/api/build-all/stop'),
+        ...(build.stopping ? { disabled: '' } : {}),
+      }, build.stopping ? t('buildAllStopping')
+        : build.paused ? t('pausedLabel', build.written, build.left) : t('buildAllRunning', build.written, build.left));
+      return [pause, stop];
+    }
+    const left = [...nodes.values()].filter((n) => n.status === 'stub').length;
+    return [el('button', {
+      class: 'danger', title: t('buildAllTitle'),
+      onclick: () => {
+        if (window.confirm(t('buildAllConfirm', left, buildLimit))) postBuild('/api/build-all');
+      },
+      ...(left ? {} : { disabled: '' }),
+    }, `⚠ ${t('buildAll')}`)];
+  }
+
+  // The subscription quota as the last Claude call reported it.
+  function renderQuota() {
+    const box = document.getElementById('quota');
+    if (!box) return;
+    if (!live) { box.replaceChildren(); return; }
+    const windows = (quota && quota.windows) || [];
+    const pct = (w) => (typeof w.utilization === 'number' ? Math.round(w.utilization <= 1 ? w.utilization * 100 : w.utilization) : null);
+    const name = (w) => (strings.quotaWindows || STRINGS.en.quotaWindows)[w.name] || w.name.replace(/_/g, ' ');
+    const out = quota && quota.status === 'rejected';
+    const worst = Math.max(0, ...windows.map((w) => pct(w) ?? 0));
+    const level = out || worst >= 90 ? 'q-out' : worst >= 75 ? 'q-high' : worst >= 50 ? 'q-mid' : 'q-low';
+    const when = (sec) => new Date(sec * 1000).toLocaleString(document.documentElement.lang || undefined,
+      { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    const parts = windows.map((w) => el('span', { class: 'q-win' },
+      `${name(w)} `,
+      el('span', { class: 'q-bar' }, el('span', { style: `width:${Math.min(100, pct(w) ?? 0)}%` })),
+      ` ${pct(w) == null ? '?' : `${pct(w)}%`}`));
+    let label;
+    if (quota && quota.probing && !windows.length) label = [t('quotaChecking')];
+    else if (!windows.length) label = [t('quotaUnknown')];
+    else label = [`${t('quota')}${out ? ` · ${t('quotaOut')}` : ''}`, ...parts];
+    const lines = windows.map((w) => `${name(w)}: ${pct(w) == null ? '?' : `${pct(w)}%`}${w.resetsAt ? `, ${t('quotaResets', when(w.resetsAt))}` : ''}`).join('\n');
+    const at = quota && quota.updatedAt ? new Date(quota.updatedAt).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+    box.replaceChildren(el('button', {
+      class: `${level}${quota && quota.probing ? ' probing' : ''}`,
+      title: t('quotaTitle', lines || '?', at),
+      onclick: () => postBuild('/api/quota/refresh'),
+    }, ...label));
   }
 
   function el(tag, attrs, ...children) {
@@ -415,6 +549,7 @@
         persist();
         render();
       }, { class: outline ? 'on' : '', 'aria-pressed': String(outline) }),
+      ...buildAllButtons(),
     );
   }
 
@@ -432,6 +567,7 @@
       }
     }
     renderMeta();
+    renderQuota();
     renderTools();
     renderCrumbs();
   }
@@ -469,11 +605,11 @@
     crumbs.replaceChildren(...parts);
   }
 
-  function toast(text) {
+  function toast(text, ms = 2600) {
     toastEl.textContent = text;
     toastEl.classList.add('show');
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => toastEl.classList.remove('show'), 2600);
+    toast.t = setTimeout(() => toastEl.classList.remove('show'), ms);
   }
 
   async function expand(id, force) {

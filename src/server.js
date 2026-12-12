@@ -1,13 +1,21 @@
 import http from 'node:http';
 import { renderHtml } from './render.js';
 import { MAX_HISTORY } from './ask.js';
+import { BUILD_LIMIT } from './expand.js';
 
 const MAX_BODY = 64 * 1024;
 
 // `ask({ id, question, history })` answers a question about a node; injected so
 // tests can run without Claude.
-export function createServer({ store, expander, projectName, ask, onChange = () => {} }) {
-  const snapshot = () => ({ ...store.snapshot(projectName), pending: expander.pending() });
+// `quota` (optional) knows the subscription quota from the calls made so far.
+export function createServer({ store, expander, projectName, ask, quota, onChange = () => {} }) {
+  const snapshot = () => ({
+    ...store.snapshot(projectName),
+    pending: expander.pending(),
+    build: expander.buildStatus ? expander.buildStatus() : null,
+    buildLimit: BUILD_LIMIT,
+    quota: quota ? quota.snapshot() : null,
+  });
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -27,6 +35,24 @@ export function createServer({ store, expander, projectName, ask, onChange = () 
         if (!store.has(id)) return sendJson(res, 404, { error: `Unknown node: ${id}` });
         await expander.expand(id, { force: url.searchParams.get('force') === '1' });
         onChange();
+        return sendJson(res, 200, snapshot());
+      }
+      // "Write all": starts in the background and answers at once; the page
+      // polls /api/nodes for progress.
+      if (req.method === 'POST' && url.pathname === '/api/build-all') {
+        expander.buildAll({ onProgress: onChange });
+        return sendJson(res, 200, snapshot());
+      }
+      const buildAction = url.pathname.match(/^\/api\/build-all\/(stop|pause|resume)$/);
+      if (req.method === 'POST' && buildAction) {
+        if (buildAction[1] === 'stop') expander.stopBuild();
+        else if (buildAction[1] === 'pause') expander.pauseBuild();
+        else expander.resumeBuild();
+        onChange();
+        return sendJson(res, 200, snapshot());
+      }
+      if (req.method === 'POST' && url.pathname === '/api/quota/refresh' && quota) {
+        await quota.probe();
         return sendJson(res, 200, snapshot());
       }
       const askMatch = url.pathname.match(/^\/api\/ask\/([^/]+)$/);

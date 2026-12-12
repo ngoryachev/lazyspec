@@ -8,6 +8,8 @@ import { Expander } from '../src/expand.js';
 import { renderHtml } from '../src/render.js';
 import { createServer } from '../src/server.js';
 import { askAboutNode } from '../src/ask.js';
+import { runClaude } from '../src/llm.js';
+import { Quota } from '../src/quota.js';
 
 const USAGE = `lazyspec — a behavioral spec of a project, written lazily, one node per click.
 
@@ -95,7 +97,11 @@ async function main() {
   }
 
   const scan = scanProject(dir);
-  const expander = new Expander({ store, scan, log });
+  // Every call reports the subscription quota; the last value is kept in the
+  // cache's tmp/ (not committed) so the page has it from the start.
+  const quota = new Quota({ file: path.join(store.dir, 'tmp', 'quota.json'), cwd: dir, log });
+  const runner = quota.track(runClaude);
+  const expander = new Expander({ store, scan, runner, log });
 
   if (opts.command === 'expand') {
     if (!store.has(idArg)) fail(`Unknown node: ${idArg}`);
@@ -108,11 +114,13 @@ async function main() {
   writeHtml();
   const ask = async ({ id, question, history }) => {
     log(`asking about ${id}…`);
-    const result = await askAboutNode({ store, id, question, history });
+    const result = await askAboutNode({ store, id, question, history, runner });
     log(`answered about ${id}${result.costUsd != null ? ` (~$${result.costUsd.toFixed(3)})` : ''}`);
     return result;
   };
-  const server = createServer({ store, expander, projectName, ask, onChange: writeHtml });
+  const server = createServer({ store, expander, projectName, ask, quota, onChange: writeHtml });
+  // Unknown or older than 15 minutes: one tiny call to learn it (~$0.001).
+  if (quota.isStale(15 * 60 * 1000)) quota.probe();
   const port = await listen(server, opts.port ?? 4870);
   const url = `http://127.0.0.1:${port}/`;
   log(`${projectName}: ${scan.fileCount} files scanned, spec in ${path.relative(process.cwd(), store.dir) || store.dir}`);

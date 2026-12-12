@@ -26,7 +26,7 @@ export function renderHtml(snapshot) {
 </head>
 <body>
 <div class="wrap">
-<header><h1>${escapeHtml(snapshot.project)}</h1><span id="meta"></span></header>
+<header><h1>${escapeHtml(snapshot.project)}</h1><span id="meta"></span><span id="quota"></span></header>
 <div class="bar"><nav id="crumbs"></nav><span id="tools"></span></div>
 <main id="tree"></main>
 </div>

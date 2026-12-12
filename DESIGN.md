@@ -80,6 +80,20 @@ out several times more complete than under the earlier, capped rules.
   untrustworthy text looking current.
 - Nested sessions are isolated from memory plugins (claude-mem), which would
   otherwise record observations and spend quota a second time.
+- "Write all" is the one deliberate exception to laziness: a red button with a
+  confirmation that writes every stub, and the stubs they create, in outline
+  order (`Expander.buildAll`). It runs in the background within
+  `maxConcurrent`, can be paused, resumed or stopped (calls already started
+  finish), tries each node at most once per run, never rewrites written nodes,
+  and pauses after `BUILD_LIMIT` (200) nodes as a guard against a spec that
+  keeps growing. A call refused for quota pauses the run instead of failing
+  node after node, and that node is retried on resume.
+- The quota is shown, not guessed: calls use `--output-format stream-json`,
+  whose `rate_limit_event` messages carry the utilization and reset time of
+  each subscription window (`src/quota.js`). lazyspec never reads Claude
+  credentials or calls the usage API itself; the only extra spend is a
+  one-turn Haiku probe on start (when the saved value is over 15 minutes old)
+  or on click.
 
 ## Page
 
@@ -126,5 +140,6 @@ it: the code is changed, then the item is rewritten from the code.
 
 - Local overlay cache on top of the committed one.
 - Search over written nodes.
-- `lazyspec expand --all <id>` for a whole subtree when someone does want it.
+- `lazyspec expand --all <id>` for a whole subtree from the terminal (the page
+  already has "Write all" for the whole spec).
 - Use from agents: `lazyspec show` is already a cheap text interface.
